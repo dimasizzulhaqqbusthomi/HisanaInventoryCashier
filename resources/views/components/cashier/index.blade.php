@@ -38,6 +38,7 @@ new class extends Component {
         }
         
         $this->selectedProduct = $product;
+        $this->dispatch('preview-qty-synced', qty: $this->quantity);
     }
 
     public function updateQty($productId, $increment = true)
@@ -46,21 +47,54 @@ new class extends Component {
             if ($increment) {
                 if ($this->cart[$productId]['qty'] < $this->cart[$productId]['stock']) {
                     $this->cart[$productId]['qty']++;
+                } else {
+                    // Sudah mentok stok, kirim notif
+                    $this->dispatch('stock-limit-reached',
+                        productId: $productId,
+                        stock: $this->cart[$productId]['stock']
+                    );
                 }
             } else {
                 if ($this->cart[$productId]['qty'] > 1) {
                     $this->cart[$productId]['qty']--;
                 } else {
                     $this->removeFromCart($productId);
+                    return;
                 }
             }
+            // Sync input value via event (karena @teleport di luar morph scope)
+            $this->dispatch('qty-synced', productId: $productId, qty: $this->cart[$productId]['qty']);
         }
+    }
+
+    public function setQtyDirect($productId, $qty)
+    {
+        if (!isset($this->cart[$productId])) return;
+
+        $qty = (int) $qty; 
+        $stock = $this->cart[$productId]['stock'];
+
+        if ($qty < 1) {
+            // Qty 0 atau negatif = hapus dari keranjang
+            $this->removeFromCart($productId);
+            return;
+        }
+
+        if ($qty > $stock) {
+            return; // Validasi stok ditangani client-side
+        }
+
+        $this->cart[$productId]['qty'] = $qty;
+        $this->dispatch('qty-synced', productId: $productId, qty: $qty);
     }
 
     public function incrementQty()
     {
         if ($this->selectedProduct && $this->quantity < $this->selectedProduct->stock) {
             $this->quantity++;
+            $this->dispatch('preview-qty-synced', qty: $this->quantity);
+        } elseif ($this->selectedProduct) {
+            $this->dispatch('preview-stock-limit', stock: $this->selectedProduct->stock);
         }
     }
 
@@ -68,7 +102,31 @@ new class extends Component {
     {
         if ($this->quantity > 1) {
             $this->quantity--;
+            $this->dispatch('preview-qty-synced', qty: $this->quantity);
         }
+    }
+
+    public function setPreviewQty($qty)
+    {
+        if (!$this->selectedProduct) return;
+
+        $qty = (int) $qty;
+
+        if ($qty < 1) {
+            $this->quantity = 1;
+            $this->dispatch('preview-qty-synced', qty: 1);
+            return;
+        }
+
+        if ($qty > $this->selectedProduct->stock) {
+            // Qty tidak berubah, kirim notif
+            $this->dispatch('preview-stock-limit', stock: $this->selectedProduct->stock);
+            $this->dispatch('preview-qty-synced', qty: $this->quantity);
+            return;
+        }
+
+        $this->quantity = $qty;
+        $this->dispatch('preview-qty-synced', qty: $qty);
     }
 
     public function confirmToCart()
@@ -154,9 +212,9 @@ new class extends Component {
     {
         return [
             'categories' => Category::with(['products' => function($q) {
-                // Filter: Hanya produk yang memiliki stok DAN berstatus AKTIF
-                $q->where('stock', '>', 0)
-                ->where('is_active', true); 
+                // Filter: Hanya produk yang berstatus AKTIF (termasuk stok habis)
+                $q->where('is_active', true)
+                  ->orderByDesc('stock'); // Stok tersedia tampil duluan
             }])->get(),
             'total' => collect($this->cart)->sum(fn($item) => $item['price'] * $item['qty'])
         ];
@@ -207,6 +265,21 @@ new class extends Component {
      }" 
      @print-receipt.window="downloadReceipt($event.detail)">
     
+    <style>
+        /* Chrome, Safari, Edge, Opera: Sembunyikan arrow up & down */
+        input[type="number"]::-webkit-outer-spin-button,
+        input[type="number"]::-webkit-inner-spin-button {
+            -webkit-appearance: none !important;
+            margin: 0 !important;
+        }
+
+        /* Firefox & standard */
+        input[type="number"] {
+            -moz-appearance: textfield !important;
+            appearance: textfield !important;
+        }
+    </style>
+    
     {{-- SISI KIRI: DISPLAY DETAIL PRODUK --}}
     <div class="hidden lg:flex lg:w-1/3 bg-white rounded-2xl border border-slate-200 flex-col overflow-hidden shadow-sm">
         <div class="px-5 py-4 border-b text-[10px] font-black uppercase tracking-widest text-slate-400">Preview Produk</div>
@@ -238,27 +311,78 @@ new class extends Component {
                                 <p class="text-lg font-bold {{ $selectedProduct->stock <= 5 ? 'text-red-600' : 'text-slate-700' }}">{{ $selectedProduct->stock }}</p>
                             </div>
                         </div>
-                        <div class="flex items-center gap-4 pt-4 border-t border-dashed">
-                            <div class="flex items-center bg-slate-100 rounded-xl p-1">
-                                <button wire:click="decrementQty" class="w-10 h-10 flex items-center justify-center font-bold text-slate-600">-</button>
-                                <span class="w-8 text-center font-black text-sm">{{ $quantity }}</span>
-                                <button wire:click="incrementQty" class="w-10 h-10 flex items-center justify-center font-bold text-slate-600">+</button>
-                            </div>
-                            <button wire:click="confirmToCart" 
-                                    wire:loading.attr="disabled"
-                                    wire:target="confirmToCart"
-                                    class="relative flex-1 py-3 bg-red-600 text-white rounded-xl font-black text-xs uppercase tracking-widest hover:bg-red-700 transition-all disabled:opacity-70 disabled:cursor-not-allowed overflow-hidden group">
-                                
-                                {{-- Label Normal: Muncul hanya saat tidak loading --}}
-                                <span wire:loading.remove wire:target="confirmToCart">
-                                    {{ isset($cart[$selectedProduct->id]) ? 'Update Keranjang' : 'Tambah Ke Keranjang' }}
-                                </span>
+                        <div class="flex items-center gap-4 pt-4 border-t border-dashed"
+                             x-data="{ showAlert: false, alertMsg: '', alertTimer: null }"
+                             @preview-stock-limit.window="
+                                 alertMsg = 'Stok {{ $selectedProduct->name }} sudah mencapai batas maksimal (' + $event.detail.stock + ' pcs)';
+                                 showAlert = true;
+                                 clearTimeout(alertTimer);
+                                 alertTimer = setTimeout(() => showAlert = false, 3500);
+                             "
+                        >
+                            <div class="flex flex-col gap-2 w-full">
+                                <div class="flex items-center gap-4">
+                                    <div class="flex items-center bg-slate-100 rounded-xl p-1">
+                                        <button wire:click="decrementQty" class="w-10 h-10 flex items-center justify-center font-bold text-slate-600 hover:bg-white hover:rounded-lg transition-all">-</button>
+                                        <input 
+                                            type="number"
+                                            min="1"
+                                            max="{{ $selectedProduct->stock }}"
+                                            value="{{ $quantity }}"
+                                            class="w-10 text-center font-black text-sm text-slate-800 bg-transparent border-none outline-none"
+                                            @change="
+                                                const max = parseInt($el.max);
+                                                const val = parseInt($el.value);
+                                                if (isNaN(val) || val < 1) {
+                                                    $el.value = {{ $quantity }};
+                                                    return;
+                                                }
+                                                if (val > max) {
+                                                    $el.value = {{ $quantity }};
+                                                    $wire.setPreviewQty(val);
+                                                    return;
+                                                }
+                                                $wire.setPreviewQty(val);
+                                            "
+                                            @keydown.enter="$event.target.blur()"
+                                            @preview-qty-synced.window="$el.value = $event.detail.qty"
+                                        />
+                                        <button wire:click="incrementQty" class="w-10 h-10 flex items-center justify-center font-bold text-slate-600 hover:bg-white hover:rounded-lg transition-all">+</button>
+                                    </div>
+                                    <button wire:click="confirmToCart" 
+                                            wire:loading.attr="disabled"
+                                            wire:target="confirmToCart"
+                                            class="relative flex-1 py-3 bg-red-600 text-white rounded-xl font-black text-xs uppercase tracking-widest hover:bg-red-700 transition-all disabled:opacity-70 disabled:cursor-not-allowed overflow-hidden group">
+                                        
+                                        {{-- Label Normal: Muncul hanya saat tidak loading --}}
+                                        <span wire:loading.remove wire:target="confirmToCart">
+                                            {{ isset($cart[$selectedProduct->id]) ? 'Update Keranjang' : 'Tambah Ke Keranjang' }}
+                                        </span>
 
-                                {{-- State Loading: Muncul saat tombol diklik --}}
-                                <div wire:loading wire:target="confirmToCart" class="flex items-center justify-center gap-2">
-                                    <span>Memproses...</span>
+                                        {{-- State Loading: Muncul saat tombol diklik --}}
+                                        <div wire:loading wire:target="confirmToCart" class="flex items-center justify-center gap-2">
+                                            <span>Memproses...</span>
+                                        </div>
+                                    </button>
                                 </div>
-                            </button>
+                                {{-- Per-item stock alert untuk preview --}}
+                                <div 
+                                    x-show="showAlert"
+                                    x-transition:enter="transition ease-out duration-200"
+                                    x-transition:enter-start="opacity-0 -translate-y-1"
+                                    x-transition:enter-end="opacity-100 translate-y-0"
+                                    x-transition:leave="transition ease-in duration-150"
+                                    x-transition:leave-start="opacity-100"
+                                    x-transition:leave-end="opacity-0"
+                                    class="flex items-center gap-2 bg-red-50 border border-red-200 text-red-600 rounded-xl px-3 py-2 text-[11px] font-bold"
+                                    style="display: none;"
+                                >
+                                    <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                    </svg>
+                                    <span x-text="alertMsg" class="flex-1"></span>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -289,6 +413,8 @@ new class extends Component {
                     <h2 class="text-[10px] font-black text-red-600 uppercase tracking-[0.4em] ml-2">{{ $category->name }}</h2>
                     <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
                         @foreach($productsInCat as $product)
+                            @if($product->stock > 0)
+                            {{-- Produk tersedia --}}
                             <button wire:click="addToCart({{ $product->id }})" class="group bg-white p-3 rounded-[1.8rem] border-2 {{ $selectedProduct && $selectedProduct->id == $product->id ? 'border-red-500' : 'border-transparent' }} shadow-sm text-left active:scale-95 transition-all">
                                 <div class="aspect-square bg-slate-50 rounded-2xl mb-3 overflow-hidden flex items-center justify-center">
                                     @if($product->image)
@@ -297,12 +423,32 @@ new class extends Component {
                                         <svg class="w-8 h-8 text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" stroke-width="1.5"/></svg>
                                     @endif
                                 </div>
-                                <h4 class="text-xs font-black truncate text-slate-900">{{ $product->name }}</h4>
-                                <div class="flex justify-between items-center mt-1">
-                                    <p class="text-[10px] font-bold text-red-600">Rp {{ number_format($product->price) }}</p>
-                                    <span class="text-[8px] font-black uppercase text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded">S: {{ $product->stock }}</span>
+                                <h4 class="text-sm font-black truncate text-slate-900">{{ $product->name }}</h4>
+                                <div class="flex justify-between items-center mt-1.5">
+                                    <p class="text-sm font-bold text-red-600">Rp {{ number_format($product->price) }}</p>
+                                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg {{ $product->stock <= 5 ? 'bg-red-50 text-red-500' : 'bg-emerald-50 text-emerald-600' }}">Stok: {{ $product->stock }}</span>
                                 </div>
                             </button>
+                            @else
+                            {{-- Produk habis --}}
+                            <div class="relative bg-white p-3 rounded-[1.8rem] border-2 border-transparent shadow-sm text-left opacity-60 cursor-not-allowed">
+                                <div class="aspect-square bg-slate-50 rounded-2xl mb-3 overflow-hidden flex items-center justify-center relative">
+                                    @if($product->image)
+                                        <img src="{{ asset('storage/'.$product->image) }}" class="w-full h-full object-cover grayscale">
+                                    @else
+                                        <svg class="w-8 h-8 text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" stroke-width="1.5"/></svg>
+                                    @endif
+                                    <div class="absolute inset-0 bg-white/50 flex items-center justify-center">
+                                        <span class="bg-slate-800 text-white text-[10px] font-black uppercase px-3 py-1 rounded-full tracking-wider">HABIS</span>
+                                    </div>
+                                </div>
+                                <h4 class="text-sm font-black truncate text-slate-400">{{ $product->name }}</h4>
+                                <div class="flex justify-between items-center mt-1.5">
+                                    <p class="text-sm font-bold text-slate-300">Rp {{ number_format($product->price) }}</p>
+                                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-slate-100 text-slate-400">Stok: 0</span>
+                                </div>
+                            </div>
+                            @endif
                         @endforeach
                     </div>
                 </div>
@@ -326,27 +472,111 @@ new class extends Component {
         <div class="fixed inset-0 z-[100] flex items-center justify-center p-4">
             <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" @click="$wire.set('showCartModal', false)"></div>
             <div class="relative bg-white rounded-[2.5rem] p-8 max-w-lg w-full shadow-2xl">
-                <h3 class="text-xl font-black uppercase mb-6">Keranjang Belanja</h3>
-                <div class="space-y-3 mb-8 max-h-80 overflow-y-auto px-2 custom-scrollbar">
-                    @foreach($cart as $id => $item)
-                        <div class="flex items-center bg-slate-50 p-4 rounded-3xl border border-slate-100">
-                            <div class="flex-1">
-                                <p class="text-sm font-black text-slate-800">{{ $item['name'] }}</p>
-                                <p class="text-[10px] text-red-600 font-black">Rp {{ number_format($item['price']) }}</p>
-                            </div>
-                            <div class="flex items-center gap-3 bg-white px-2 py-1.5 rounded-2xl border border-slate-200">
-                                <button wire:click="updateQty({{ $id }}, false)" class="w-7 h-7 flex items-center justify-center bg-slate-50 rounded-xl">-</button>
-                                <span class="text-xs font-black w-4 text-center">{{ $item['qty'] }}</span>
-                                <button wire:click="updateQty({{ $id }}, true)" class="w-7 h-7 flex items-center justify-center bg-slate-50 rounded-xl">+</button>
-                            </div>
-                            <button wire:click="removeFromCart({{ $id }})" class="ml-4 text-slate-300 hover:text-red-500"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke-width="2"/></svg></button>
-                        </div>
-                    @endforeach
+                {{-- Header Modal --}}
+                <div class="flex items-center justify-between mb-6">
+                    <h3 class="text-xl font-black uppercase">Keranjang Belanja</h3>
+                    <button @click="$wire.set('showCartModal', false)" class="w-9 h-9 flex items-center justify-center rounded-full bg-slate-100 hover:bg-red-50 hover:text-red-500 text-slate-400 transition-all">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path d="M6 18L18 6M6 6l12 12" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </button>
                 </div>
+                <div class="space-y-3 mb-8 max-h-80 overflow-y-auto px-2 custom-scrollbar">
+                    @forelse($cart as $id => $item)
+                        <div 
+                            x-data="{ showAlert: false, alertMsg: '', alertTimer: null }"
+                            @stock-limit-reached.window="
+                                if ($event.detail.productId == {{ $id }}) {
+                                    alertMsg = 'Stok {{ $item['name'] }} sudah mencapai batas maksimal (' + $event.detail.stock + ' pcs)';
+                                    showAlert = true;
+                                    clearTimeout(alertTimer);
+                                    alertTimer = setTimeout(() => showAlert = false, 3500);
+                                }
+                            "
+                        >
+                            <div class="flex items-center bg-slate-50 p-4 rounded-3xl border border-slate-100">
+                                <div class="flex-1">
+                                    <p class="text-sm font-black text-slate-800">{{ $item['name'] }}</p>
+                                    <p class="text-[10px] text-red-600 font-black">Rp {{ number_format($item['price']) }}</p>
+                                    <p class="text-[9px] text-slate-400 font-bold mt-0.5">Stok tersedia: {{ $item['stock'] }}</p>
+                                </div>
+                                <div class="flex items-center gap-2 bg-white px-2 py-1.5 rounded-2xl border border-slate-200">
+                                    <button wire:click="updateQty({{ $id }}, false)" class="w-7 h-7 flex items-center justify-center bg-slate-50 rounded-xl font-bold text-slate-600 hover:bg-red-50 hover:text-red-500 transition-colors">-</button>
+                                    <input 
+                                        type="number"
+                                        min="1"
+                                        max="{{ $item['stock'] }}"
+                                        value="{{ $item['qty'] }}"
+                                        data-product-id="{{ $id }}"
+                                        data-original-qty="{{ $item['qty'] }}"
+                                        class="w-10 text-center text-xs font-black text-slate-800 border-none outline-none bg-transparent"
+                                        @change="
+                                            const max = parseInt($el.max);
+                                            const val = parseInt($el.value);
+                                            const original = parseInt($el.dataset.originalQty);
+                                            if (isNaN(val) || val < 1 || val > max) {
+                                                $el.value = original;
+                                                if (val > max) {
+                                                    window.dispatchEvent(new CustomEvent('stock-limit-reached', {
+                                                        detail: { productId: {{ $id }}, stock: max }
+                                                    }));
+                                                }
+                                                return;
+                                            }
+                                            $el.dataset.originalQty = val;
+                                            $wire.setQtyDirect({{ $id }}, val);
+                                        "
+                                        @keydown.enter="$event.target.blur()"
+                                        @qty-synced.window="
+                                            if ($event.detail.productId == {{ $id }}) {
+                                                $el.value = $event.detail.qty;
+                                                $el.dataset.originalQty = $event.detail.qty;
+                                            }
+                                        "
+                                    />
+                                    <button wire:click="updateQty({{ $id }}, true)" class="w-7 h-7 flex items-center justify-center bg-slate-50 rounded-xl font-bold text-slate-600 hover:bg-green-50 hover:text-green-500 transition-colors">+</button>
+                                </div>
+                                <button wire:click="removeFromCart({{ $id }})" class="ml-4 text-slate-300 hover:text-red-500"><svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke-width="2"/></svg></button>
+                            </div>
+                            {{-- Per-item stock alert --}}
+                            <div 
+                                x-show="showAlert"
+                                x-transition:enter="transition ease-out duration-200"
+                                x-transition:enter-start="opacity-0 -translate-y-1"
+                                x-transition:enter-end="opacity-100 translate-y-0"
+                                x-transition:leave="transition ease-in duration-150"
+                                x-transition:leave-start="opacity-100"
+                                x-transition:leave-end="opacity-0"
+                                class="flex items-center gap-2 bg-red-50 border border-red-200 text-red-600 rounded-2xl px-3 py-2 mt-2 text-[11px] font-bold"
+                                style="display: none;"
+                            >
+                                <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                                <span x-text="alertMsg" class="flex-1"></span>
+                            </div>
+                        </div>
+                    @empty
+                        {{-- State Kosong --}}
+                        <div class="flex flex-col items-center justify-center py-10 text-center">
+                            <div class="w-20 h-20 bg-slate-100 rounded-full flex items-center justify-center mb-4">
+                                <svg class="w-10 h-10 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </div>
+                            <p class="text-sm font-black text-slate-400 uppercase tracking-widest">Keranjang Masih Kosong</p>
+                            <p class="text-xs text-slate-300 mt-1">Pilih produk dari katalog terlebih dahulu</p>
+                        </div>
+                    @endforelse
+                </div>
+
+                @if(count($cart) > 0)
                 <div class="flex justify-between items-center mb-6 px-2">
                     <span class="text-[10px] font-black text-slate-400 uppercase">Total</span>
                     <span class="text-3xl font-black text-red-600">Rp {{ number_format($total) }}</span>
                 </div>
+                @endif
+                @if(count($cart) > 0)
                 <button wire:click="checkout" 
                         wire:loading.attr="disabled"
                         wire:target="checkout"
@@ -362,6 +592,7 @@ new class extends Component {
                         <span>Memproses Transaksi...</span>
                     </div>
                 </button>
+                @endif
             </div>
         </div>
         @endteleport

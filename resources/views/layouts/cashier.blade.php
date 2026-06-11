@@ -11,6 +11,19 @@
     <style>
         body { font-family: 'Plus Jakarta Sans', sans-serif; }
         [x-cloak] { display: none !important; }
+        
+        /* Chrome, Safari, Edge, Opera: Sembunyikan arrow up & down */
+        input[type="number"]::-webkit-outer-spin-button,
+        input[type="number"]::-webkit-inner-spin-button {
+            -webkit-appearance: none !important;
+            margin: 0 !important;
+        }
+
+        /* Firefox & standard */
+        input[type="number"] {
+            -moz-appearance: textfield !important;
+            appearance: textfield !important;
+        }
     </style>
 </head>
 <body class="bg-gray-50 text-gray-900 antialiased" x-data="{ sidebarOpen: false, userMenu: false }" x-cloak>
