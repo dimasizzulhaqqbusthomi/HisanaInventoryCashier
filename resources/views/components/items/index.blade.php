@@ -26,6 +26,35 @@ new class extends Component {
         $this->confirmingID = $id;
     }
 
+    // State untuk Modal Export PDF
+    public $showReportModal = false;
+    public $startDate = '';
+    public $endDate = '';
+
+    public function openReportModal()
+    {
+        $this->startDate = date('Y-m-01');
+        $this->endDate   = date('Y-m-d');
+        $this->showReportModal = true;
+    }
+
+    public function generateReport()
+    {
+        $this->validate([
+            'startDate' => 'required|date',
+            'endDate'   => 'required|date|after_or_equal:startDate',
+        ]);
+
+        $this->dispatch('open-pdf-tab', [
+            'url' => route('items.export-pdf', [
+                'start' => $this->startDate,
+                'end'   => $this->endDate,
+            ])
+        ]);
+
+        $this->showReportModal = false;
+    }
+
     public function toggleStatus()
     {
         try {
@@ -92,13 +121,13 @@ new class extends Component {
 
     {{-- Tombol Aksi --}}
     <div class="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-        <a href="{{ route('items.export-pdf') }}" target="_blank" 
+        <button wire:click="openReportModal"
             class="inline-flex items-center justify-center px-6 py-2.5 bg-white border border-slate-200 text-slate-700 text-xs font-black uppercase tracking-widest rounded-full hover:bg-slate-50 transition-all shadow-sm active:scale-95 group">
             <svg class="w-4 h-4 mr-2 text-red-600 transition-transform group-hover:translate-y-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
             </svg>
             <span>Export PDF</span>
-        </a>
+        </button>
 
         <a href="{{ route('incomings.create') }}" wire:navigate 
             class="inline-flex items-center justify-center px-6 py-2.5 bg-red-600 text-white text-xs font-bold uppercase tracking-widest rounded-full shadow-lg shadow-red-200 hover:bg-red-700 transition-all active:scale-95">
@@ -297,4 +326,63 @@ new class extends Component {
         </div>
         @endteleport
     @endif
+
+    {{-- MODAL EXPORT PDF --}}
+    @if($showReportModal)
+    @teleport('body')
+    <div class="fixed inset-0 z-[999] flex items-center justify-center p-4">
+        <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" wire:click="$set('showReportModal', false)"></div>
+        <div class="relative bg-white rounded-[2.5rem] w-full max-w-lg overflow-hidden shadow-2xl animate-in zoom-in duration-200 font-sans">
+            <div class="p-8 space-y-6">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <h3 class="text-xl font-black text-slate-900 uppercase">Laporan Barang</h3>
+                        <p class="text-xs font-black text-red-600 mt-1">Rentang Laporan</p>
+                    </div>
+                    <button wire:click="$set('showReportModal', false)" class="text-slate-300 hover:text-slate-900 transition-colors">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12" /></svg>
+                    </button>
+                </div>
+
+                <div class="space-y-5">
+                    <div>
+                        <label class="text-[10px] font-black text-slate-400 tracking-widest mb-2 block ml-1">Dari Tanggal</label>
+                        <input type="date" wire:model="startDate" 
+                            class="w-full bg-slate-50 border-none text-slate-900 font-bold rounded-2xl py-4 px-5 focus:ring-2 focus:ring-red-500">
+                        @error('startDate') <p class="text-red-500 text-[10px] font-bold mt-1 ml-1">{{ $message }}</p> @enderror
+                    </div>
+
+                    <div>
+                        <label class="text-[10px] font-black text-slate-400 tracking-widest mb-2 block ml-1">Sampai Tanggal</label>
+                        <input type="date" wire:model="endDate" 
+                            class="w-full bg-slate-50 border-none text-slate-900 font-bold rounded-2xl py-4 px-5 focus:ring-2 focus:ring-red-500">
+                        @error('endDate') <p class="text-red-500 text-[10px] font-bold mt-1 ml-1">{{ $message }}</p> @enderror
+                    </div>
+
+                    <div class="pt-4">
+                        <button wire:click="generateReport" 
+                            wire:loading.attr="disabled"
+                            class="w-full py-4 bg-red-600 text-white rounded-2xl font-black text-xs tracking-[0.2em] shadow-xl shadow-red-100 hover:bg-red-700 active:scale-95 transition-all flex items-center justify-center gap-2">
+                            
+                            <span wire:loading.remove wire:target="generateReport">Unduh PDF Sekarang</span>
+                            
+                            <div wire:loading wire:target="generateReport" class="flex items-center gap-2">
+                                <span>Menyiapkan Dokumen...</span>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endteleport
+    @endif
+
+    <script>
+        document.addEventListener('livewire:initialized', () => {
+            @this.on('open-pdf-tab', (event) => {
+                window.open(event[0].url, '_blank');
+            });
+        });
+    </script>
 </div>

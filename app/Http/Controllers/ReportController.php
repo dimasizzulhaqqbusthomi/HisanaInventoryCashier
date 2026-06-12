@@ -7,13 +7,13 @@ use App\Models\Product;
 use App\Models\Supplier;
 use App\Models\Transaction;
 use App\Models\StockEntry;
+use Carbon\Carbon;
 use Mpdf\Mpdf;
 
 class ReportController extends Controller
 {
     public function TransactionPrint($start, $end)
     {
-        // 1. Ambil Data
         $transactions = Transaction::with(['user', 'details.product'])
             ->whereBetween('created_at', [$start . ' 00:00:00', $end . ' 23:59:59'])
             ->latest()
@@ -21,51 +21,53 @@ class ReportController extends Controller
 
         $totalRevenue = $transactions->sum('total_price');
 
-        // 2. Render HTML ke View
         $html = view('reports.transactions', [
             'transactions' => $transactions,
-            'total' => $totalRevenue,
-            'start' => $start,
-            'end' => $end
+            'total'        => $totalRevenue,
+            'start'        => $start,
+            'end'          => $end
         ])->render();
 
-        // 3. Konfigurasi mPDF
         $mpdf = new Mpdf([
-            'margin_left' => 10,
-            'margin_right' => 10,
-            'margin_top' => 15,
+            'margin_left'   => 10,
+            'margin_right'  => 10,
+            'margin_top'    => 15,
             'margin_bottom' => 15,
-            'format' => 'A4-P',
+            'format'        => 'A4-P',
         ]);
 
         $mpdf->SetTitle('Laporan Transaksi Hisana Telang');
         $mpdf->WriteHTML($html);
 
-        // 4. Output ke Browser
         return response($mpdf->Output('Laporan_Hisana.pdf', 'I'))
             ->header('Content-Type', 'application/pdf');
     }
 
-    public function ProductPrint()
+    public function ProductPrint($start, $end)
     {
-        // Ambil semua produk beserta kategorinya
-        $products = Product::with('category')->orderBy('category_id')->get();
+        $products = Product::with('category')
+            ->whereHas('category')
+            ->orderBy('category_id')
+            ->get();
+
         $totalStock = $products->sum('stock');
         $totalValue = $products->sum(fn($p) => $p->price * $p->stock);
 
         $html = view('reports.products', [
-            'products' => $products,
+            'products'   => $products,
             'totalStock' => $totalStock,
             'totalValue' => $totalValue,
-            'date' => now()->format('d F Y H:i') 
+            'start'      => $start,
+            'end'        => $end,
+            'date'       => now()->format('d F Y H:i'),
         ])->render();
 
         $mpdf = new Mpdf([
-            'margin_left' => 10,
-            'margin_right' => 10,
-            'margin_top' => 15,
+            'margin_left'   => 10,
+            'margin_right'  => 10,
+            'margin_top'    => 15,
             'margin_bottom' => 15,
-            'format' => 'A4-P'
+            'format'        => 'A4-P',
         ]);
 
         $mpdf->SetTitle('Katalog Produk Hisana Telang');
@@ -75,21 +77,23 @@ class ReportController extends Controller
             ->header('Content-Type', 'application/pdf');
     }
 
-    public function ItemPrint()
+    public function ItemPrint($start, $end)
     {
         $items = Item::with(['supplier', 'category'])->get();
 
         $html = view('reports.items', [
             'items' => $items,
-            'date' => now()->format('d F Y H:i') 
+            'start' => $start,
+            'end'   => $end,
+            'date'  => now()->format('d F Y H:i'),
         ])->render();
 
         $mpdf = new Mpdf([
-            'margin_left' => 10,
-            'margin_right' => 10,
-            'margin_top' => 15,
+            'margin_left'   => 10,
+            'margin_right'  => 10,
+            'margin_top'    => 15,
             'margin_bottom' => 15,
-            'format' => 'A4-P',
+            'format'        => 'A4-P',
         ]);
 
         $mpdf->SetTitle('Laporan Inventaris Barang');
@@ -99,21 +103,23 @@ class ReportController extends Controller
             ->header('Content-Type', 'application/pdf');
     }
 
-    public function SupplierPrint()
+    public function SupplierPrint($start, $end)
     {
         $suppliers = Supplier::all();
 
         $html = view('reports.suppliers', [
             'suppliers' => $suppliers,
-            'date' => now()->format('d F Y H:i') 
+            'start'     => $start,
+            'end'       => $end,
+            'date'      => now()->format('d F Y H:i'),
         ])->render();
 
         $mpdf = new Mpdf([
-            'margin_left' => 10,
-            'margin_right' => 10,
-            'margin_top' => 15,
+            'margin_left'   => 10,
+            'margin_right'  => 10,
+            'margin_top'    => 15,
             'margin_bottom' => 15,
-            'format' => 'A4-P' // Portrait
+            'format'        => 'A4-P',
         ]);
 
         $mpdf->SetTitle('Daftar Supplier Hisana Telang');
@@ -123,22 +129,32 @@ class ReportController extends Controller
             ->header('Content-Type', 'application/pdf');
     }
 
-    public function StokInPrint()
+    public function StokInPrint($start, $end)
     {
-        // Mengambil data dari tabel stock_entries sesuai ERD
-        $logs = StockEntry::with(['item', 'supplier', 'user'])->latest()->get();
+        $logs = StockEntry::with(['item', 'supplier', 'user'])
+            ->whereBetween('entry_date', [
+                Carbon::parse($start)->startOfDay(),
+                Carbon::parse($end)->endOfDay(),
+            ])
+            ->latest('entry_date')
+            ->get();
+
+        $totalCost = $logs->sum('total_cost');
 
         $html = view('reports.incoming_stocks', [
-            'logs' => $logs,
-            'date' => now()->format('d F Y H:i') 
+            'logs'      => $logs,
+            'totalCost' => $totalCost,
+            'start'     => $start,
+            'end'       => $end,
+            'date'      => now()->format('d F Y H:i'),
         ])->render();
 
         $mpdf = new Mpdf([
-            'margin_left' => 10,
-            'margin_right' => 10,
-            'margin_top' => 15,
+            'margin_left'   => 10,
+            'margin_right'  => 10,
+            'margin_top'    => 15,
             'margin_bottom' => 15,
-            'format' => 'A4-P' // Portrait
+            'format'        => 'A4-P',
         ]);
 
         $mpdf->SetTitle('Histori Stok Masuk Hisana Telang');

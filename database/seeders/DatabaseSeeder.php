@@ -23,6 +23,7 @@ class DatabaseSeeder extends Seeder
             SupplierSeeder::class,
             ItemSeeder::class,
             StockEntrySeeder::class,
+            ProductIngredientSeeder::class,
             TransactionSeeder::class,
             TransactionDetailSeeder::class,
         ]);

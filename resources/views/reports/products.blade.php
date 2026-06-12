@@ -17,7 +17,10 @@
     <div class="header">
         <h1 class="brand">HISANA FRIED CHICKEN</h1>
         <p style="font-size: 14px; margin: 5px 0; font-weight: bold;">LAPORAN PRODUK PENJUALAN</p>
-        <p style="font-size: 10px; color: #666;">Dicetak pada: {{ $date }}</p>
+        <span style="display: inline-block; background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; border-radius: 6px; padding: 4px 12px; font-size: 9px; font-weight: bold; margin-top: 6px;">
+            Periode: {{ \Carbon\Carbon::parse($start)->format('d M Y') }} &mdash; {{ \Carbon\Carbon::parse($end)->format('d M Y') }}
+        </span>
+        <p style="font-size: 10px; color: #666; margin-top: 4px;">Dicetak pada: {{ $date }}</p>
     </div>
 
     <table>

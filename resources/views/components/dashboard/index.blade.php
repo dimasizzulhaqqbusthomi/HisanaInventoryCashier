@@ -50,8 +50,8 @@ new class extends Component
         ])->sum('total_price');
 
         $rangeExpense = StockEntry::whereBetween('entry_date', [
-            $start,
-            $end,
+            Carbon::parse($start)->startOfDay(),
+            Carbon::parse($end)->endOfDay(),
         ])->sum('total_cost');
 
         $rangeProfit = $rangeIncome - $rangeExpense;

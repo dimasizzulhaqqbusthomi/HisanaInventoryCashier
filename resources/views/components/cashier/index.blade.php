@@ -304,7 +304,15 @@ new class extends Component {
                         <div class="flex items-end justify-between">
                             <div>
                                 <p class="text-xs text-slate-400 font-bold uppercase">Harga Satuan</p>
-                                <p class="text-2xl font-black text-slate-900">Rp {{ number_format($selectedProduct->price, 0, ',', '.') }}</p>
+                                @if($selectedProduct->discount > 0)
+                                    <div class="flex items-center gap-2">
+                                        <p class="text-2xl font-black text-slate-900">Rp {{ number_format($selectedProduct->price, 0, ',', '.') }}</p>
+                                        <span class="px-2 py-0.5 bg-red-50 text-red-600 text-[10px] font-black rounded border border-red-100">{{ $selectedProduct->discount }}% OFF</span>
+                                    </div>
+                                    <p class="text-xs text-slate-400 line-through">Rp {{ number_format($selectedProduct->original_price ?? $selectedProduct->price, 0, ',', '.') }}</p>
+                                @else
+                                    <p class="text-2xl font-black text-slate-900">Rp {{ number_format($selectedProduct->price, 0, ',', '.') }}</p>
+                                @endif
                             </div>
                             <div class="text-right">
                                 <p class="text-xs text-slate-400 font-bold uppercase">Sisa Stok</p>
@@ -425,7 +433,17 @@ new class extends Component {
                                 </div>
                                 <h4 class="text-sm font-black truncate text-slate-900">{{ $product->name }}</h4>
                                 <div class="flex justify-between items-center mt-1.5">
-                                    <p class="text-sm font-bold text-red-600">Rp {{ number_format($product->price) }}</p>
+                                    @if($product->discount > 0)
+                                        <div>
+                                            <div class="flex items-center gap-1">
+                                                <p class="text-sm font-bold text-red-600">Rp {{ number_format($product->price) }}</p>
+                                                <span class="text-[9px] font-black text-red-600 bg-red-50 px-1 rounded">{{ $product->discount }}%</span>
+                                            </div>
+                                            <p class="text-[10px] text-slate-400 line-through">Rp {{ number_format($product->original_price ?? $product->price) }}</p>
+                                        </div>
+                                    @else
+                                        <p class="text-sm font-bold text-red-600">Rp {{ number_format($product->price) }}</p>
+                                    @endif
                                     <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg {{ $product->stock <= 5 ? 'bg-red-50 text-red-500' : 'bg-emerald-50 text-emerald-600' }}">Stok: {{ $product->stock }}</span>
                                 </div>
                             </button>

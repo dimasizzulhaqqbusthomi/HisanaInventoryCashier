@@ -19,6 +19,7 @@ use WithFileUploads;
     public $name;
     public $description;
     public $stock;
+    public $originalStock = 0; // Stok asli saat halaman dimuat
     public $total_cost = 0; // Tambahkan untuk mencatat pengeluaran jika stok bertambah
     public $unit;
     public $image;
@@ -32,31 +33,39 @@ use WithFileUploads;
         $this->name = $item->name;
         $this->description = $item->description;
         $this->stock = $item->stock;
+        $this->originalStock = $item->stock; // Simpan stok asli untuk perbandingan
         $this->unit = $item->unit;
         $this->old_image = $item->image;
     }
 
     public function update()
     {
+        $stokLama = (int) $this->originalStock; // Gunakan nilai yang disimpan saat mount
+        $stokBaru = (int) $this->stock;
+        $adaPenambahan = $stokBaru > $stokLama;
+
         $validated = $this->validate([
             'category_item_id' => 'required|exists:category_items,id',
             'supplier_id'      => 'required|exists:suppliers,id',
             'name'             => 'required|min:3',
-            'stock'            => 'required|integer|min:0',
-            'total_cost'       => 'required|numeric|min:0', // Validasi biaya
+            // Stok tidak boleh dikurangi lewat form edit — hanya via proses produksi
+            'stock'            => 'required|integer|min:' . $stokLama,
+            // Wajib diisi & harus > 0 HANYA jika ada penambahan stok
+            'total_cost'       => $adaPenambahan ? 'required|numeric|min:1' : 'nullable|numeric|min:0',
             'unit'             => 'required|string',
             'description'      => 'nullable|string',
-            'image'            => 'nullable|image|max:1024', 
+            'image'            => 'nullable|image|max:1024',
+        ], [
+            'stock.min'           => 'Stok tidak dapat dikurangi di sini. Pengurangan stok terjadi otomatis saat proses produksi bahan baku.',
+            'total_cost.required' => 'Total biaya wajib diisi ketika ada penambahan stok.',
+            'total_cost.min'      => 'Total biaya harus lebih dari 0 ketika ada penambahan stok.',
         ]);
 
         try {
             DB::beginTransaction();
 
             // 1. Logika Deteksi Penambahan Stok
-            $stokLama = $this->item->getOriginal('stock'); 
-            $stokBaru = (int) $this->stock;
-
-            if ($stokBaru > $stokLama) {
+            if ($adaPenambahan) {
                 $selisih = $stokBaru - $stokLama;
 
                 // Catat transaksi ke stock_entries
@@ -66,7 +75,7 @@ use WithFileUploads;
                     'supplier_id'    => $this->supplier_id,
                     'user_id'        => auth()->id(),
                     'quantity'       => $selisih,
-                    'total_cost'     => $this->total_cost, // Mencatat input total biaya
+                    'total_cost'     => $this->total_cost,
                     'entry_date'     => now(),
                     'note'           => "Adjustment stok (Edit). Stok: $stokLama -> $stokBaru",
                 ]);
@@ -192,7 +201,7 @@ use WithFileUploads;
                 <div class="space-y-3">
                     <label class="text-[11px] font-bold text-slate-400 uppercase tracking-[0.2em] ml-1">Update Stok</label>
                     <div class="flex gap-2">
-                        <input type="number" wire:model.live="stock" class="flex-1 bg-slate-50 border-none rounded-2xl focus:ring-2 focus:ring-red-500/20 py-4 px-6 font-bold text-slate-900 transition-all">
+                        <input type="number" wire:model.live="stock" min="{{ $originalStock }}" class="flex-1 bg-slate-50 border-none rounded-2xl focus:ring-2 focus:ring-red-500/20 py-4 px-6 font-bold text-slate-900 transition-all">
                         <select wire:model="unit" class="w-1/3 bg-slate-50 border-none rounded-2xl py-4 px-4 font-semibold text-slate-600 cursor-pointer">
                             <option value="Kg">Kg</option>
                             <option value="Liter">Ltr</option>
@@ -201,21 +210,37 @@ use WithFileUploads;
                             <option value="Tabung">Tabung</option>
                         </select>
                     </div>
+                    {{-- Info stok tidak bisa dikurangi --}}
+                    <p class="text-[10px] font-semibold text-slate-400 ml-1 flex items-center gap-1">
+                        <svg class="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>
+                        Stok saat ini: <span class="font-bold text-slate-600">{{ $originalStock }} {{ $unit }}</span>. Pengurangan stok hanya terjadi otomatis saat proses produksi.
+                    </p>
                     @error('stock') <span class="text-red-500 text-[10px] font-bold uppercase ml-1">{{ $message }}</span> @enderror
                 </div>
 
                 {{-- Biaya Tambahan (Kondisional) --}}
+                @php $adaPenambahan = (int)$stock > (int)$originalStock; @endphp
                 <div class="space-y-3">
-                    <label class="text-[11px] font-bold text-slate-400 uppercase tracking-[0.2em] ml-1">Total Biaya Tambahan (Rp)</label>
+                    <label class="text-[11px] font-bold uppercase tracking-[0.2em] ml-1 {{ $adaPenambahan ? 'text-red-500' : 'text-slate-400' }}">
+                        Total Biaya Tambahan (Rp)
+                    </label>
+
                     <div class="relative">
-                        <span class="absolute left-6 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-300">Rp</span>
-                        <input type="number" wire:model="total_cost" 
-                            class="w-full bg-slate-50 border-none rounded-2xl focus:ring-2 focus:ring-red-500/20 py-4 pl-12 pr-6 font-bold text-red-600 transition-all {{ (int)$stock <= $item->getOriginal('stock') ? 'opacity-50 grayscale' : '' }}"
-                            {{ (int)$stock <= $item->getOriginal('stock') ? 'disabled' : '' }}>
+                        <span class="absolute left-6 top-1/2 -translate-y-1/2 text-xs font-bold {{ $adaPenambahan ? 'text-red-400' : 'text-slate-300' }}">Rp</span>
+                        <input type="number" wire:model="total_cost" min="0"
+                            class="w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold transition-all
+                                {{ $adaPenambahan
+                                    ? 'border-red-300 focus:ring-2 focus:ring-red-400/30 text-red-600 bg-red-50/30'
+                                    : 'border-transparent focus:ring-2 focus:ring-red-500/20 text-slate-400 opacity-50 grayscale cursor-not-allowed' }}"
+                            {{ $adaPenambahan ? '' : 'disabled' }}
+                            placeholder="{{ $adaPenambahan ? 'Masukkan total biaya...' : '0' }}">
                     </div>
-                    @if((int)$stock > $item->getOriginal('stock'))
-                        <p class="text-[10px] text-green-600 font-bold uppercase ml-1 animate-pulse">+ Masukkan biaya untuk {{ (int)$stock - $item->getOriginal('stock') }} unit tambahan</p>
-                    @endif
+                    @error('total_cost')
+                        <p class="text-red-500 text-[10px] font-bold uppercase ml-1 flex items-center gap-1">
+                            <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>
+                            {{ $message }}
+                        </p>
+                    @enderror
                 </div>
 
                 {{-- Keterangan --}}

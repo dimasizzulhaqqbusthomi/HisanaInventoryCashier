@@ -19,7 +19,7 @@ Route::middleware([
     Route::livewire('/produk/create', 'products.create')->name('products.create');
     Route::livewire('/produk/{product}', 'products.show')->name('products.show');
     Route::livewire('/produk/{product}/edit', 'products.edit')->name('products.edit');
-    Route::get('/products/export-pdf', [ReportController::class, 'ProductPrint'])
+    Route::get('/products/export-pdf/{start}/{end}', [ReportController::class, 'ProductPrint'])
         ->name('products.export-pdf')
         ->middleware('auth');
 
@@ -27,21 +27,21 @@ Route::middleware([
     Route::livewire('/barang/{item}/edit', 'items.edit')->name('items.edit');
     Route::livewire('/stok-masuk', 'stok-in.index')->name('incomings');
     Route::livewire('/stok-masuk/create', 'stok-in.create')->name('incomings.create');
-    Route::get('/items/export-pdf', [ReportController::class, 'ItemPrint'])
+    Route::get('/items/export-pdf/{start}/{end}', [ReportController::class, 'ItemPrint'])
         ->name('items.export-pdf')
         ->middleware('auth');
 
-    Route::get('/stok-masuk/export-pdf', [ReportController::class, 'StokInPrint'])
+    Route::get('/stok-masuk/export-pdf/{start}/{end}', [ReportController::class, 'StokInPrint'])
         ->name('incomings.export-pdf')
         ->middleware('auth');
 
     Route::livewire('/kategori-produk', 'categories.index')->name('categories');
-    Route::livewire('/kategori-barang', 'category-items.index')->name('categories');
+    Route::livewire('/kategori-barang', 'category-items.index')->name('category-items');
 
     Route::livewire('/supplier', 'suppliers.index')->name('suppliers');
     Route::livewire('/supplier/create', 'suppliers.create')->name('suppliers.create');
     Route::livewire('/supplier/{supplier}/edit', 'suppliers.edit')->name('suppliers.edit');
-    Route::get('/suppliers/export-pdf', [ReportController::class, 'SupplierPrint'])
+    Route::get('/suppliers/export-pdf/{start}/{end}', [ReportController::class, 'SupplierPrint'])
         ->name('suppliers.export-pdf')
         ->middleware('auth');
 

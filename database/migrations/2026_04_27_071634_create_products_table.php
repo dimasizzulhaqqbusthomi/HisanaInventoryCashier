@@ -19,6 +19,8 @@ return new class extends Migration
             $table->string('name');
             $table->string('image')->nullable();
             $table->text('description')->nullable();
+            $table->decimal('original_price', 12, 2)->nullable();
+            $table->integer('discount')->nullable()->default(0);
             $table->decimal('price', 12, 2);
             $table->integer('stock')->default(0);
             $table->boolean('is_active')->default(true);

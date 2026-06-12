@@ -18,7 +18,9 @@ class Product extends Model
         'image',
         'description',
         'price',
-        'stock'
+        'stock',
+        'original_price',
+        'discount'
     ];
 
     /**
@@ -39,5 +41,10 @@ class Product extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function ingredients(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ProductIngredient::class);
     }
 }

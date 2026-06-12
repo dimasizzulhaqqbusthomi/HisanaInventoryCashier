@@ -2,6 +2,7 @@
 
 use App\Models\Product;
 use App\Models\Category;
+use App\Models\Item;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
@@ -11,20 +12,163 @@ new class extends Component {
     public $category_id = '';
     public $name = '';
     public $description = '';
+    public $original_price = '';
+    public $discount = '';
     public $price = '';
     public $stock = '';
     public $image;
 
+    // Bahan Baku (Raw Materials)
+    public $selected_items = [];
+    public $total_materials_cost = 0;
+    public $cost_per_unit = 0;
+    public $recommended_price_30 = 0;
+    public $recommended_price_50 = 0;
+    public $recommended_price_100 = 0;
+
+    public function addMaterial()
+    {
+        $this->selected_items[] = [
+            'item_id' => '',
+            'quantity' => 1,
+            'unit' => '',
+            'cost' => 0,
+            'stock' => 0,
+            'name' => ''
+        ];
+    }
+
+    public function removeMaterial($index)
+    {
+        unset($this->selected_items[$index]);
+        $this->selected_items = array_values($this->selected_items);
+        $this->calculateMaterialsCost();
+    }
+
+    public function updatedSelectedItems($value, $key)
+    {
+        $parts = explode('.', $key);
+        if (count($parts) >= 2) {
+            $index = $parts[0];
+            $field = $parts[1];
+            
+            if ($field === 'item_id') {
+                $itemId = $this->selected_items[$index]['item_id'];
+                $item = Item::find($itemId);
+                if ($item) {
+                    $this->selected_items[$index]['unit'] = $item->unit;
+                    $this->selected_items[$index]['stock'] = $item->stock;
+                    $this->selected_items[$index]['name'] = $item->name;
+                    $this->selected_items[$index]['cost'] = $this->getItemUnitCost($itemId);
+                } else {
+                    $this->selected_items[$index]['unit'] = '';
+                    $this->selected_items[$index]['stock'] = 0;
+                    $this->selected_items[$index]['name'] = '';
+                    $this->selected_items[$index]['cost'] = 0;
+                }
+            }
+        }
+        $this->calculateMaterialsCost();
+    }
+
+    private function getItemUnitCost($itemId)
+    {
+        $item = Item::find($itemId);
+        if (!$item) return 0;
+        
+        $totalQty = $item->stockEntries()->sum('quantity');
+        $totalCost = $item->stockEntries()->sum('total_cost');
+        
+        if ($totalQty > 0) {
+            return round($totalCost / $totalQty);
+        }
+        
+        return 0;
+    }
+
+    public function calculateMaterialsCost()
+    {
+        $total = 0;
+        foreach ($this->selected_items as $sel) {
+            $qty = floatval($sel['quantity']);
+            $cost = floatval($sel['cost']);
+            $total += $qty * $cost;
+        }
+        $this->total_materials_cost = $total;
+        
+        $prodStock = floatval($this->stock);
+        if ($prodStock > 0) {
+            $this->cost_per_unit = round($total / $prodStock);
+            $this->recommended_price_30 = round($this->cost_per_unit * 1.3);
+            $this->recommended_price_50 = round($this->cost_per_unit * 1.5);
+            $this->recommended_price_100 = round($this->cost_per_unit * 2);
+        } else {
+            $this->cost_per_unit = 0;
+            $this->recommended_price_30 = 0;
+            $this->recommended_price_50 = 0;
+            $this->recommended_price_100 = 0;
+        }
+    }
+
+    public function updatedOriginalPrice()
+    {
+        $this->calculatePrice();
+    }
+
+    public function updatedDiscount()
+    {
+        $this->calculatePrice();
+    }
+
+    public function updatedStock()
+    {
+        $this->calculateMaterialsCost();
+    }
+
+    private function calculatePrice()
+    {
+        $base = floatval($this->original_price);
+        $disc = floatval($this->discount);
+        
+        if ($disc > 0) {
+            $this->price = round($base * (1 - ($disc / 100)));
+        } else {
+            $this->price = $base > 0 ? $base : '';
+        }
+    }
+
     public function save()
     {
-        $validated = $this->validate([
-            'category_id' => 'required|exists:categories,id',
-            'name'        => 'required|min:3',
-            'price'       => 'required|numeric|min:0',
-            'stock'       => 'required|integer|min:0',
-            'description' => 'nullable|string',
-            'image'       => 'nullable|image|max:1024', 
+        $this->calculatePrice();
+        $this->calculateMaterialsCost();
+
+        $rules = [
+            'category_id'    => 'required|exists:categories,id',
+            'name'           => 'required|min:3',
+            'original_price' => 'required|numeric|min:0',
+            'discount'       => 'nullable|numeric|min:0|max:100',
+            'price'          => 'required|numeric|min:0',
+            'stock'          => 'required|integer|min:1',
+            'description'    => 'nullable|string',
+            'image'          => 'nullable|image|max:1024',
+            'selected_items.*.item_id' => 'required|exists:items,id',
+            'selected_items.*.quantity' => 'required|numeric|min:0.01',
+        ];
+
+        $validated = $this->validate($rules, [
+            'selected_items.*.item_id.required' => 'Bahan baku wajib dipilih.',
+            'selected_items.*.quantity.required' => 'Jumlah pemakaian wajib diisi.',
+            'selected_items.*.quantity.min' => 'Jumlah pemakaian minimal 0.01.',
         ]);
+
+        // Check stock availability
+        foreach ($this->selected_items as $index => $sel) {
+            $item = Item::find($sel['item_id']);
+            if ($item && $item->stock < floatval($sel['quantity'])) {
+                $this->addError("selected_items.{$index}.quantity", "Stok bahan baku tidak mencukupi. Tersedia: {$item->stock} {$item->unit}");
+                return;
+            }
+        }
 
         if ($this->image) {
             $validated['image'] = $this->image->store('products', 'public');
@@ -32,13 +176,38 @@ new class extends Component {
 
         $validated['user_id'] = auth()->id();
         
-        $product = Product::create($validated + ['sku' => 'TEMP']);
+        $product = Product::create([
+            'category_id' => $this->category_id,
+            'user_id' => auth()->id(),
+            'name' => $this->name,
+            'description' => $this->description,
+            'original_price' => $this->original_price,
+            'discount' => $this->discount ?: 0,
+            'price' => $this->price,
+            'stock' => $this->stock,
+            'image' => $validated['image'] ?? null,
+            'sku' => 'TEMP'
+        ]);
 
         $product->update([
             'sku' => 'HSN-' . str_pad($product->id, 3, '0', STR_PAD_LEFT)
         ]);
 
-        session()->flash('success', 'Produk berhasil ditambahkan!');
+        // Decrement items stock and save ingredients
+        foreach ($this->selected_items as $sel) {
+            $item = Item::find($sel['item_id']);
+            if ($item) {
+                $item->decrement('stock', floatval($sel['quantity']));
+                
+                \App\Models\ProductIngredient::create([
+                    'product_id' => $product->id,
+                    'item_id'    => $sel['item_id'],
+                    'quantity'   => floatval($sel['quantity']),
+                ]);
+            }
+        }
+
+        session()->flash('success', 'Produk berhasil ditambahkan dan stok bahan baku telah dikurangi!');
         
         return $this->redirectRoute('products', navigate: true);
     }
@@ -121,11 +290,20 @@ new class extends Component {
                 </div>
 
                 <div class="space-y-2.5">
-                    <label class="text-[10px] md:text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] ml-1">Harga Jual</label>
-                    <div class="relative">
-                        <span class="absolute left-5 md:left-6 inset-y-0 flex items-center text-slate-300 font-bold text-sm md:text-base">Rp</span>
-                        <input type="number" wire:model="price" class="w-full bg-slate-50 border-none rounded-xl md:rounded-2xl focus:ring-2 focus:ring-red-500/20 py-3.5 md:py-4 pl-12 md:pl-14 pr-5 md:pr-6 font-black text-slate-900 transition-all text-sm md:text-base">
-                    </div>
+                    <label class="text-[10px] md:text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] ml-1">Harga Jual (Rp)</label>
+                    <input type="number" wire:model.live="original_price" placeholder="10000" class="w-full bg-slate-50 border-none rounded-xl md:rounded-2xl focus:ring-2 focus:ring-red-500/20 py-3.5 md:py-4 px-5 md:px-6 font-black text-slate-900 transition-all text-sm md:text-base">
+                    @error('original_price') <span class="text-red-500 text-[10px] font-bold uppercase ml-1">{{ $message }}</span> @enderror
+                </div>
+
+                <div class="space-y-2.5">
+                    <label class="text-[10px] md:text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] ml-1">Diskon (%)</label>
+                    <input type="number" wire:model.live="discount" placeholder="10" min="0" max="100" class="w-full bg-slate-50 border-none rounded-xl md:rounded-2xl focus:ring-2 focus:ring-red-500/20 py-3.5 md:py-4 px-5 md:px-6 font-black text-slate-900 transition-all text-sm md:text-base">
+                    @error('discount') <span class="text-red-500 text-[10px] font-bold uppercase ml-1">{{ $message }}</span> @enderror
+                </div>
+
+                <div class="space-y-2.5">
+                    <label class="text-[10px] md:text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] ml-1">Harga Akhir (Rp)</label>
+                    <input type="number" wire:model="price" readonly disabled class="w-full bg-slate-100 border-none rounded-xl md:rounded-2xl py-3.5 md:py-4 px-5 md:px-6 font-black text-slate-500 transition-all text-sm md:text-base cursor-not-allowed">
                     @error('price') <span class="text-red-500 text-[10px] font-bold uppercase ml-1">{{ $message }}</span> @enderror
                 </div>
 
@@ -136,9 +314,92 @@ new class extends Component {
                 </div>
             </div>
 
-            <div class="space-y-2.5">
-                <label class="text-[10px] md:text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] ml-1">Deskripsi</label>
-                <textarea wire:model="description" rows="3" placeholder="Keterangan opsional..." class="w-full bg-slate-50 border-none rounded-xl md:rounded-2xl focus:ring-2 focus:ring-red-500/20 py-3.5 md:py-4 px-5 md:px-6 font-semibold text-slate-900 transition-all resize-none text-sm md:text-base"></textarea>
+        </div>
+
+        {{-- Section: Bahan Baku yang Digunakan --}}
+        <div class="bg-white rounded-xl md:rounded-xl p-6 md:p-10 border border-slate-100 shadow-xl shadow-slate-200/20 space-y-6 md:space-y-8">
+            <div>
+                <h3 class="text-base md:text-lg font-bold text-slate-900 tracking-tight">Bahan Baku yang Digunakan</h3>
+                <p class="text-slate-400 text-xs font-medium">Tentukan bahan baku yang dikurangi stoknya saat pembuatan produk ini.</p>
+            </div>
+
+            <div class="space-y-4">
+                @foreach($selected_items as $index => $sel)
+                    <div wire:key="material-row-{{ $index }}" class="flex flex-col lg:flex-row items-start lg:items-center gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-100/50">
+                        <div class="flex-1 w-full space-y-2">
+                            <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Pilih Bahan Baku</label>
+                            <select wire:model.live="selected_items.{{ $index }}.item_id" class="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-slate-700 text-sm font-semibold cursor-pointer">
+                                <option value="">Pilih Bahan Baku</option>
+                                @foreach(\App\Models\Item::whereHas('category', function ($query) { $query->where('slug', 'bahan-baku'); })->orderBy('name')->get() as $item)
+                                    <option value="{{ $item->id }}">{{ $item->name }} (Stok: {{ $item->stock }} {{ $item->unit }})</option>
+                                @endforeach
+                            </select>
+                            @error("selected_items.{$index}.item_id") <span class="text-red-500 text-[10px] font-bold uppercase ml-1 block">{{ $message }}</span> @enderror
+                        </div>
+
+                        <div class="w-full lg:w-36 space-y-2">
+                            <label class="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Jumlah</label>
+                            <div class="relative">
+                                <input type="number" step="any" wire:model.live="selected_items.{{ $index }}.quantity" class="w-full bg-white border border-slate-200 rounded-xl py-3 px-4 text-slate-950 font-bold text-sm">
+                                @if(!empty($sel['unit']))
+                                    <span class="absolute right-4 inset-y-0 flex items-center text-xs text-slate-400 font-bold">{{ $sel['unit'] }}</span>
+                                @endif
+                            </div>
+                            @error("selected_items.{$index}.quantity") <span class="text-red-500 text-[10px] font-bold uppercase ml-1 block">{{ $message }}</span> @enderror
+                        </div>
+
+                        @if(!empty($sel['cost']))
+                            <div class="w-full lg:w-44 space-y-1">
+                                <span class="text-[9px] font-black text-slate-400 uppercase tracking-widest block">Estimasi Biaya</span>
+                                <p class="text-sm font-black text-slate-700">Rp {{ number_format($sel['cost'] * floatval($sel['quantity']), 0, ',', '.') }}</p>
+                                <p class="text-[10px] text-slate-400 font-medium">Rp {{ number_format($sel['cost'], 0, ',', '.') }} / {{ $sel['unit'] }}</p>
+                            </div>
+                        @endif
+
+                        <div class="pt-2 lg:pt-6">
+                            <button type="button" wire:click="removeMaterial({{ $index }})" class="p-3 bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-600 rounded-xl transition duration-300">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+                <button type="button" wire:click="addMaterial" class="inline-flex items-center gap-2 px-5 py-3 bg-slate-900 text-white text-xs font-black uppercase tracking-widest rounded-xl hover:bg-slate-800 transition duration-300">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M12 4v16m8-8H4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    Tambah Bahan Baku
+                </button>
+
+                @if(count($selected_items) > 0)
+                    <div class="bg-red-50/50 border border-red-100/50 rounded-2xl p-5 w-full lg:w-auto min-w-[320px] space-y-2.5">
+                        <div class="flex justify-between items-center text-xs font-bold text-slate-600 gap-4">
+                            <span>Total Biaya Bahan Baku:</span>
+                            <span class="text-sm font-black text-slate-800">Rp {{ number_format($total_materials_cost, 0, ',', '.') }}</span>
+                        </div>
+                        <div class="flex justify-between items-center text-xs font-bold text-slate-600 gap-4">
+                            <span>Biaya per Pcs (Stok: {{ $stock ?: 0 }}):</span>
+                            <span class="text-sm font-black text-slate-800">Rp {{ number_format($cost_per_unit, 0, ',', '.') }}</span>
+                        </div>
+                        <div class="border-t border-red-200/50 pt-2.5 space-y-1">
+                            <span class="text-[9px] font-black text-red-500 uppercase tracking-wider block">Rekomendasi Harga Jual:</span>
+                            <div class="grid grid-cols-3 gap-2 text-center text-[10px]">
+                                <div class="bg-white p-2 rounded-lg border border-red-100/50">
+                                    <span class="text-slate-400 font-bold block">Untung 30%</span>
+                                    <span class="font-black text-red-600">Rp {{ number_format($recommended_price_30, 0, ',', '.') }}</span>
+                                </div>
+                                <div class="bg-white p-2 rounded-lg border border-red-100/50">
+                                    <span class="text-slate-400 font-bold block">Untung 50%</span>
+                                    <span class="font-black text-red-600">Rp {{ number_format($recommended_price_50, 0, ',', '.') }}</span>
+                                </div>
+                                <div class="bg-white p-2 rounded-lg border border-red-100/50">
+                                    <span class="text-slate-400 font-bold block">Untung 100%</span>
+                                    <span class="font-black text-red-600">Rp {{ number_format($recommended_price_100, 0, ',', '.') }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                @endif
             </div>
         </div>
 

@@ -96,6 +96,8 @@ class ProductSeeder extends Seeder
                 'sku'         => $data['sku'],
                 'name'        => $data['name'],
                 'description' => $data['description'] ?? ($data['name'] . ' yang dibuat dengan bahan berkualitas.'),
+                'original_price' => $data['price'],
+                'discount'    => 0,
                 'price'       => $data['price'],
                 'stock'       => $data['stock'],
                 'image'       => 'products/' . $imageName,
